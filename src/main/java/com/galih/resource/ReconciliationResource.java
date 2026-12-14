@@ -1,11 +1,11 @@
 package com.galih.resource;
 
+import com.galih.dto.CreateReconciliationRequest;
 import com.galih.dto.ReconciliationResponse;
 import com.galih.service.ReconciliationService;
 import jakarta.inject.Inject;
-import jakarta.ws.rs.GET;
-import jakarta.ws.rs.Path;
-import jakarta.ws.rs.Produces;
+import jakarta.validation.Valid;
+import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 
 import java.util.List;
@@ -19,6 +19,13 @@ public class ReconciliationResource {
     @GET
     public List<ReconciliationResponse> getReconciliations() {
         return service.getReconciliations();
+    }
+    @POST
+    @Consumes(MediaType.APPLICATION_JSON)
+    public ReconciliationResponse createReconciliation(
+            @Valid CreateReconciliationRequest request
+    ) {
+        return service.createReconciliation(request);
     }
 
 }

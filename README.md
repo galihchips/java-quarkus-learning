@@ -257,11 +257,284 @@ The reconciliation service currently uses:
 
 Database transactions, locking, and idempotency will be explored in later modules to address concurrency at the persistence and business-operation levels.
 
+
 ## API Documentation
 
 ### Get Reconciliation List
 
 Returns reconciliation records containing supported file formats.
+
+## Module 05 — Request & Response Validation
+
+**Date:** December 14, 2026  
+**Status:** Implementation and manual API testing completed  
+**Test results:** 12/12 passed
+
+### Learning Objectives
+
+- Understand request and response DTO responsibilities and strict API contracts.
+- Understand JSON serialization, deserialization, and HTTP content negotiation.
+- Implement built-in and custom constraints using Jakarta Bean Validation and Hibernate Validator.
+- Understand Java annotations, generics, wildcards, and constraint validator resolution.
+- Apply validation rules based on business requirements and verify them through positive and negative API testing.
+
+### Concepts Covered
+
+| Topic | Key learning |
+| --- | --- |
+| Request and Response DTOs | Separate incoming data from the public response contract. |
+| Serialization and deserialization | Convert between JSON and Java objects using Jackson. |
+| HTTP content negotiation | Understand `@Consumes`, `@Produces`, Content-Type, Accept, HTTP 415 and 406. |
+| Bean Validation | Use `@Valid`, `@NotNull`, `@NotEmpty`, `@NotBlank`, `@Size`, and `@Pattern`. |
+| Conditional validation | Use `@AssertTrue` for cross-field validation rules. |
+| Custom annotations | Define reusable constraints with `@interface`, `@Constraint`, `@Target`, `@Retention`, and `@Documented`. |
+| Annotation retention | Distinguish SOURCE, CLASS, and RUNTIME metadata availability. |
+| Generics and wildcards | Understand unbounded and upper-bounded wildcards, type safety, and generic invariance. |
+| Marker interfaces | Understand validation groups and the Jakarta Validation `Payload` interface. |
+| Validator resolution | Select the most specific compatible validator based on the declared field type. |
+| Data normalization | Map different external bank formats into a canonical internal data model. |
+| Engineering principles | Balance DRY, KISS, YAGNI, separation of concerns, and maintainability. |
+
+### Implementation
+
+Added the Hibernate Validator extension through Maven:
+
+```bash
+./mvnw quarkus:add-extension -Dextensions="hibernate-validator"
+```
+
+Implemented the following components under `src/main/java/com/galih/`:
+
+| Component | Responsibility |
+| --- | --- |
+| `dto/CreateReconciliationRequest.java` | Define request fields and validation constraints. |
+| `dto/ReconciliationResponse.java` | Define the response contract. |
+| `validation/ValidFileExtension.java` | Declare the reusable file extension constraint. |
+| `validation/FileExtensionValidator.java` | Validate supported extensions without mutating the original value. |
+| `resource/ReconciliationResource.java` | Receive HTTP requests and trigger Bean Validation. |
+| `service/ReconciliationService.java` | Generate a simulated reconciliation response. |
+
+#### Request Validation Rules
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `fileName` | String | Required, maximum 100 characters, `.xls`, `.xlsx`, or `.csv` extension (case-insensitive). |
+| `uploadedBy` | String | Required, between 3 and 50 characters. |
+| `description` | String | Optional, maximum 255 characters. |
+
+```java
+public record CreateReconciliationRequest(
+    @NotBlank(message = "File name is required")
+    @Size(max = 100, message = "File name must not exceed 100 characters")
+    @ValidFileExtension
+    String fileName,
+
+    @NotBlank(message = "Uploaded by is required")
+    @Size(min = 3, max = 50,
+          message = "Uploaded by must be between 3 and 50 characters")
+    String uploadedBy,
+
+    @Size(max = 255, message = "Description must not exceed 255 characters")
+    String description
+) {}
+```
+
+#### Custom Constraint Annotation
+
+```java
+@Documented
+@Constraint(validatedBy = FileExtensionValidator.class)
+@Target({ElementType.FIELD, ElementType.PARAMETER})
+@Retention(RetentionPolicy.RUNTIME)
+public @interface ValidFileExtension {
+    String message() default "Unsupported file extension";
+    Class<?>[] groups() default {};
+    Class<? extends Payload>[] payload() default {};
+}
+```
+
+#### Custom Validator
+
+```java
+public class FileExtensionValidator
+    implements ConstraintValidator<ValidFileExtension, String> {
+
+    @Override
+    public boolean isValid(
+        String value,
+        ConstraintValidatorContext context
+    ) {
+        // Mandatory validation is handled by @NotBlank.
+        if (value == null) {
+            return true;
+        }
+
+        String normalized = value.toLowerCase(Locale.ROOT);
+
+        return normalized.endsWith(".xls")
+            || normalized.endsWith(".xlsx")
+            || normalized.endsWith(".csv");
+    }
+}
+```
+
+The validator is stateless. It separates mandatory validation from extension validation and preserves the original input. An empty string fails both constraints, while a null value fails only the mandatory constraint.
+
+#### REST Endpoint and Service
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| GET | `/reconciliation` | Retrieve existing simulated reconciliation data. |
+| POST | `/reconciliation` | Validate a request and generate a simulated reconciliation response. |
+
+Resource method (class-level path is `/reconciliation`):
+
+```java
+@POST
+@Consumes(MediaType.APPLICATION_JSON)
+public ReconciliationResponse createReconciliation(
+    @Valid CreateReconciliationRequest request
+) {
+    return service.createReconciliation(request);
+}
+```
+
+Service method:
+
+```java
+public ReconciliationResponse createReconciliation(
+    CreateReconciliationRequest request
+) {
+    return new ReconciliationResponse(
+        UUID.randomUUID().toString(),
+        request.fileName(),
+        LocalDate.now(),
+        "PENDING",
+        request.uploadedBy()
+    );
+}
+```
+
+#### Request Processing Flow
+
+```mermaid
+flowchart TD
+    A[HTTP POST request] --> B[Jackson deserialization]
+    B --> C[Bean Validation]
+    C --> D{Valid request?}
+    D -->|No| E[400 Bad Request]
+    D -->|Yes| F[Resource method]
+    F --> G[Service layer]
+    G --> H[Response DTO]
+    H --> I[JSON serialization]
+    I --> J[200 OK]
+```
+
+### API Examples
+
+**Valid request:**
+
+```json
+{
+    "fileName": "mandiri.xlsx",
+    "uploadedBy": "Galih",
+    "description": "Daily reconciliation testing"
+}
+```
+
+**Example successful response — HTTP 200:**
+
+```json
+{
+    "reconId": "4dfe7b28-2927-45d3-8f25-4e721e595ace",
+    "fileName": "mandiri.xlsx",
+    "reconDate": "2026-12-14",
+    "status": "PENDING",
+    "uploadedBy": "Galih"
+}
+```
+
+**Invalid request:**
+
+```json
+{
+    "fileName": "",
+    "uploadedBy": "Ga",
+    "description": "Multiple constraint violations testing"
+}
+```
+
+**Observed error response — HTTP 400:**
+
+```json
+{
+    "title": "Constraint Violation",
+    "status": 400,
+    "violations": [
+        {
+            "field": "createReconciliation.request.fileName",
+            "message": "File name is required"
+        },
+        {
+            "field": "createReconciliation.request.fileName",
+            "message": "Unsupported file extension"
+        },
+        {
+            "field": "createReconciliation.request.uploadedBy",
+            "message": "Uploaded by must be between 3 and 50 characters"
+        }
+    ]
+}
+```
+
+The order of constraint violations is not guaranteed.
+
+### Manual API Testing
+
+All 12 planned test cases passed through manual API testing.
+
+| ID | Scenario | Expected HTTP status | Result |
+| --- | --- | --- | --- |
+| TC-01 | Valid `.xlsx` request | 200 | PASS |
+| TC-02 | Unsupported `.pdf` extension | 400 | PASS |
+| TC-03 | Uppercase `.XLSX` extension, original value preserved | 200 | PASS |
+| TC-04 | Null file name | 400 | PASS |
+| TC-05 | Empty file name, two violations | 400 | PASS |
+| TC-06 | File name exceeds 100 characters | 400 | PASS |
+| TC-07 | Uploaded by contains only whitespace | 400 | PASS |
+| TC-08 | Uploaded by below 3 characters | 400 | PASS |
+| TC-09 | Uploaded by exceeds 50 characters | 400 | PASS |
+| TC-10 | Optional description omitted | 200 | PASS |
+| TC-11 | Description exceeds 255 characters | 400 | PASS |
+| TC-12 | Multiple constraint violations in one response | 400 | PASS |
+
+**Summary:** 12 passed, 0 failed (100% of planned manual cases). Automated tests and exhaustive boundary coverage have not yet been implemented.
+
+### Architectural Decisions and Learning Reflection
+
+- Prefer strict DTO types and separate create/update contracts when operations have different responsibilities. Validation groups remain useful when the structure is shared but validation rules differ.
+- Reuse validation logic through custom constraints rather than introducing unnecessary DTO abstractions.
+- Use wildcards when reusable logic genuinely requires flexibility, not as a replacement for strict business contracts.
+- Normalize external bank data into a canonical internal model when the business semantics align, while preserving source references for audit requirements.
+- A single constraint annotation may register multiple validators for different types. Bean Validation selects the most specific compatible validator; it does not execute every registered validator for a field.
+- Focus on understanding concepts, trade-offs, and debugging rather than memorizing syntax. Documentation and existing implementations are useful references.
+
+### Current Limitations and Future Improvements
+
+- The POST endpoint generates a simulated response; it does not persist reconciliation data.
+- `description` is included to demonstrate optional validation and is currently neither stored nor returned.
+- `uploadedBy` is supplied by the client for learning purposes; production identity should come from authentication.
+- File extension validation checks the name only, not the actual file content. Real file parsing and content validation will be covered in Module 07.
+- Settlement dates will be extracted from uploaded files rather than entered manually, subject to the actual business requirements.
+- The current endpoint returns HTTP 200 for the simulation. Revisit creation semantics (such as HTTP 201) when persistence is implemented.
+- Custom error response handling and automated testing are deferred to later modules.
+
+### Next Module
+
+**Module 06 — PostgreSQL & Hibernate ORM**
+
+Introduce database connectivity, entity mapping, persistence, and the transition from simulated responses to stored reconciliation records.
+
 
 **Endpoint**
 

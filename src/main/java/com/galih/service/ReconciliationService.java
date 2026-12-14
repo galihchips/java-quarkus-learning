@@ -1,9 +1,8 @@
 package com.galih.service;
 
+import com.galih.dto.CreateReconciliationRequest;
 import com.galih.dto.ReconciliationResponse;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.ws.rs.GET;
-
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
@@ -37,5 +36,13 @@ public class ReconciliationService {
                 ))
                 .toList();
     }
-
+    public ReconciliationResponse createReconciliation(CreateReconciliationRequest request) {
+        return new ReconciliationResponse(
+                UUID.randomUUID().toString(),
+                request.fileName(),
+                LocalDate.now(),
+                "PENDING",
+                request.uploadedBy()
+        );
+    }
 }
